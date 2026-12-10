@@ -1,0 +1,120 @@
+{
+  "name": "canonical-smb-transparent-failover",
+  "description": "Node-a is fenced during a transparent failover to node-b while c1 keeps a file RWH lease, a directory RH lease, an exclusive oplock, persistent durable handles and a byte-range lock. Rename and a conflicting range lock drive break/flush arbitration; a fenced commit, a break-pending commit and a foreign durable reconnect are attempted and blocked. c3 keeps accessing the unaffected share/other tree under a steady load stream used for the SLO gates.",
+  "seed": 20261210,
+  "horizon_ms": 12000,
+  "config": {
+    "policy": "strict",
+    "failover_deadline_ms": 10000,
+    "min_throughput_ratio": 0.75,
+    "max_p99_increase_ratio": 0.20,
+    "migration_base_ms": 100,
+    "migration_per_record_ms": 8,
+    "fence_propagation_ms": 350,
+    "break_delivery_ms": 40,
+    "break_timeout_ms": 8000,
+    "lock_timeout_default_ms": 6000,
+    "reroute_overhead_ms": 0.15,
+    "latency": {
+      "read_ms": 1.10,
+      "write_ms": 2.20,
+      "rename_ms": 2.50,
+      "lock_ms": 0.70,
+      "open_ms": 1.60,
+      "cache_ms": 0.05,
+      "jitter_ms": 0.35,
+      "bandwidth_bytes_per_ms": 4096.0
+    },
+    "limits": {
+      "leases": {"max_entries": 4096, "max_bytes": 4194304, "record_bytes": 256},
+      "break_requests": {"max_entries": 1024, "max_bytes": 1048576, "record_bytes": 320},
+      "durable_handles": {"max_entries": 1024, "max_bytes": 4194304, "record_bytes": 512},
+      "reconnect_queue": {"max_entries": 512, "max_bytes": 262144, "record_bytes": 256},
+      "cache_state": {"max_entries": 2048, "max_bytes": 67108864, "record_bytes": 128},
+      "locks": {"max_entries": 4096, "max_bytes": 2097152, "record_bytes": 200},
+      "oplacks": {"max_entries": 2048, "max_bytes": 1048576, "record_bytes": 256}
+    }
+  },
+  "initial": {
+    "nodes": [
+      {"id": "node-a", "epoch": 1, "role": "active"},
+      {"id": "node-b", "epoch": 0, "role": "standby"}
+    ],
+    "clients": [
+      {"id": "c1", "guid": "guid-c1", "connection_node": "node-a", "note": "lease/ oplock / durable holder, connection lingers on fenced node-a"},
+      {"id": "c2", "guid": "guid-c2", "connection_node": "node-b", "note": "client already attached to node-b"},
+      {"id": "c3", "guid": "guid-c3", "connection_node": "node-a", "note": "unaffected workload on share/other"},
+      {"id": "c9", "guid": "guid-intruder", "connection_node": "node-b", "note": "presents a migrated durable id with a foreign ClientGuid"}
+    ],
+    "files": [
+      {"inode": "f1", "key": "share/hot/report.doc", "kind": "file", "size": 65536, "version": 7},
+      {"inode": "f2", "key": "share/hot/data.bin", "kind": "file", "size": 32768, "version": 4},
+      {"inode": "d1", "key": "share/hot/", "kind": "directory", "version": 3, "children": ["report.doc", "data.bin"]},
+      {"inode": "f3", "key": "share/other/notes.txt", "kind": "file", "size": 8192, "version": 2},
+      {"inode": "f4", "key": "share/other/log/app.log", "kind": "file", "size": 16384, "version": 9}
+    ],
+    "leases": [
+      {"id": "L-F1", "target": "f1", "holder": "c1", "state": "RWH", "lease_key": "leasekey-f1-c1", "kind": "file", "node": "node-a"},
+      {"id": "L-D1", "target": "d1", "holder": "c1", "state": "RH", "lease_key": "leasekey-d1-c1", "kind": "directory", "node": "node-a"},
+      {"id": "L-F3", "target": "f3", "holder": "c3", "state": "R", "lease_key": "leasekey-f3-c3", "kind": "file", "node": "node-a"}
+    ],
+    "oplacks": [
+      {"id": "OP-F2", "target": "f2", "holder": "c1", "level": "EXCLUSIVE", "node": "node-a"}
+    ],
+    "durable_handles": [
+      {"id": "DH-1001", "client": "c1", "client_guid": "guid-c1", "create_guid": "cg-c1-1001", "target": "f1", "kind": "PERSISTENT_V2", "persistent_id": "0x0000000000001001", "state_version": 7, "node": "node-a", "locks": ["LOCK-1"], "lease": "L-F1"},
+      {"id": "DH-1002", "client": "c1", "client_guid": "guid-c1", "create_guid": "cg-c1-1002", "target": "f2", "kind": "PERSISTENT_V2", "persistent_id": "0x0000000000001002", "state_version": 4, "node": "node-a", "locks": ["LOCK-2"], "oplock": "OP-F2"},
+      {"id": "DH-3001", "client": "c3", "client_guid": "guid-c3", "create_guid": "cg-c3-3001", "target": "f3", "kind": "PERSISTENT_V2", "persistent_id": "0x0000000000003001", "state_version": 2, "node": "node-a", "locks": [], "lease": "L-F3"}
+    ],
+    "locks": [
+      {"id": "LOCK-1", "target": "f1", "handle": "DH-1001", "client": "c1", "offset": 0, "length": 4096, "exclusive": true},
+      {"id": "LOCK-2", "target": "f2", "handle": "DH-1002", "client": "c1", "offset": 1024, "length": 2048, "exclusive": false}
+    ],
+    "caches": [
+      {"client": "c1", "target": "f1", "kind": "file", "cached_version": 7, "clean_bytes": 8192, "dirty_bytes": 0},
+      {"client": "c1", "target": "d1", "kind": "directory", "dir_version": 3, "children": ["report.doc", "data.bin"], "clean_bytes": 0, "dirty_bytes": 0},
+      {"client": "c1", "target": "f2", "kind": "file", "cached_version": 4, "clean_bytes": 4096, "dirty_bytes": 0},
+      {"client": "c3", "target": "f3", "kind": "file", "cached_version": 2, "clean_bytes": 8192, "dirty_bytes": 0}
+    ]
+  },
+  "workload": {
+    "duration_ms": 60000,
+    "start_ms": 0,
+    "seed": 20261210,
+    "unaffected_targets": ["f3", "f4"],
+    "streams": [
+      {"client": "c3", "target": "f3", "rate_ops_s": 120, "write_fraction": 0.1, "avg_bytes": 512},
+      {"client": "c3", "target": "f4", "rate_ops_s": 60, "write_fraction": 0.4, "avg_bytes": 1024},
+      {"client": "c2", "target": "f1", "rate_ops_s": 100, "write_fraction": 0.35, "avg_bytes": 2048},
+      {"client": "c1", "target": "f1", "rate_ops_s": 40, "write_fraction": 0.5, "avg_bytes": 1024, "cache_backed": true}
+    ]
+  },
+  "events": [
+    {"t": 700, "type": "node_failure", "node": "node-a"},
+    {"t": 1000, "type": "failover", "node": "node-a", "new_node": "node-b"},
+    {"t": 1100, "type": "reconnect", "client": "c3", "client_guid": "guid-c3", "create_guid": "cg-c3-3001", "durable": "DH-3001"},
+    {"t": 1250, "type": "commit", "client": "c1", "target": "f1", "node": "node-a", "offset": 0, "length": 4096, "bytes": 4096, "note": "late commit attempted through fenced old node"},
+    {"t": 1300, "type": "cache_write", "client": "c1", "target": "f1", "offset": 0, "length": 4096, "bytes": 4096},
+    {"t": 1400, "type": "cache_write", "client": "c1", "target": "f2", "offset": 1024, "length": 2048, "bytes": 2048},
+    {"t": 1500, "type": "reconnect", "client": "c1", "client_guid": "guid-c1", "create_guid": "cg-c1-1001", "durable": "DH-1001"},
+    {"t": 1520, "type": "reconnect", "client": "c1", "client_guid": "guid-c1", "create_guid": "cg-c1-1002", "durable": "DH-1002"},
+    {"t": 1550, "type": "reconnect", "client": "c9", "client_guid": "guid-intruder", "create_guid": "cg-intruder", "durable": "DH-1001", "note": "foreign ClientGuid presenting migrated durable id"},
+    {"t": 1700, "type": "cache_write", "client": "c1", "target": "f1", "offset": 4096, "length": 4096, "bytes": 4096},
+    {"t": 1850, "type": "cache_write", "client": "c1", "target": "f1", "offset": 8192, "length": 4096, "bytes": 4096},
+    {"t": 2200, "type": "rename", "client": "c2", "src": "share/hot/report.doc", "dst": "share/hot/report-final.doc"},
+    {"t": 2380, "type": "break_ack", "break_id": "BR-DIR-d1", "new_state": "NONE"},
+    {"t": 2420, "type": "break_ack", "break_id": "BR-LEASE-H-f1", "new_state": "RW"},
+    {"t": 2500, "type": "open", "client": "c2", "target": "f1", "node": "node-b", "durable_id": "DH-2002", "client_guid": "guid-c2", "create_guid": "cg-c2-2002", "durable_kind": "PERSISTENT_V2"},
+    {"t": 2600, "type": "lock_request", "client": "c2", "handle": "DH-2002", "target": "f1", "offset": 0, "length": 8192, "exclusive": true, "lock_id": "LOCK-3", "blocking_ms": 6000, "node": "node-b"},
+    {"t": 2700, "type": "commit", "client": "c1", "target": "f1", "node": "node-b", "offset": 4096, "length": 4096, "bytes": 4096, "note": "new commit while W lease break is still pending"},
+    {"t": 2850, "type": "break_ack", "break_id": "BR-LEASE-W-f1", "new_state": "R"},
+    {"t": 2900, "type": "lock_release", "lock_id": "LOCK-1"},
+    {"t": 3000, "type": "commit", "client": "c2", "target": "f1", "node": "node-b", "offset": 0, "length": 4096, "bytes": 4096},
+    {"t": 3120, "type": "break_ack", "break_id": "BR-LEASE-R-f1", "new_state": "NONE"},
+    {"t": 3200, "type": "read", "client": "c1", "target": "f1"},
+    {"t": 3300, "type": "open", "client": "c2", "target": "f2", "node": "node-b"},
+    {"t": 3500, "type": "break_ack", "break_id": "BR-OP-f2", "new_state": "NONE"},
+    {"t": 3600, "type": "read", "client": "c3", "target": "f3"},
+    {"t": 4000, "type": "lock_release", "lock_id": "LOCK-3"}
+  ]
+}

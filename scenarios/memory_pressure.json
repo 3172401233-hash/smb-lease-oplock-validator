@@ -1,0 +1,55 @@
+{
+  "name": "memory-cap-backpressure",
+  "description": "Tiny real caps force admission rejection and LRU cache eviction under flood events. The safe engine never exceeds a cap and reports the rejections instead of overflowing memory.",
+  "seed": 79417,
+  "horizon_ms": 5000,
+  "config": {
+    "policy": "strict",
+    "failover_deadline_ms": 10000,
+    "migration_base_ms": 100,
+    "migration_per_record_ms": 8,
+    "break_delivery_ms": 40,
+    "break_timeout_ms": 8000,
+    "limits": {
+      "leases": {"max_entries": 4, "max_bytes": 65536, "record_bytes": 256},
+      "break_requests": {"max_entries": 3, "max_bytes": 65536, "record_bytes": 320},
+      "durable_handles": {"max_entries": 3, "max_bytes": 65536, "record_bytes": 512},
+      "reconnect_queue": {"max_entries": 2, "max_bytes": 65536, "record_bytes": 256},
+      "cache_state": {"max_entries": 3, "max_bytes": 2048, "record_bytes": 128},
+      "locks": {"max_entries": 3, "max_bytes": 65536, "record_bytes": 200},
+      "oplacks": {"max_entries": 2, "max_bytes": 65536, "record_bytes": 256}
+    }
+  },
+  "initial": {
+    "nodes": [
+      {"id": "node-a", "epoch": 1, "role": "active"},
+      {"id": "node-b", "epoch": 0, "role": "standby"}
+    ],
+    "clients": [
+      {"id": "cp1", "guid": "guid-cp1", "connection_node": "node-a"},
+      {"id": "cp2", "guid": "guid-cp2", "connection_node": "node-b"}
+    ],
+    "files": [
+      {"inode": "fp1", "key": "share/press/file.bin", "kind": "file", "size": 4096, "version": 1}
+    ],
+    "leases": [
+      {"id": "L-P1", "target": "fp1", "holder": "cp1", "state": "R", "lease_key": "lk-p1", "kind": "file", "node": "node-a"}
+    ],
+    "durable_handles": [
+      {"id": "DH-P1", "client": "cp1", "client_guid": "guid-cp1", "create_guid": "cg-p1", "target": "fp1", "kind": "PERSISTENT_V2", "state_version": 1, "node": "node-a"}
+    ],
+    "caches": [
+      {"client": "cp1", "target": "fp1", "kind": "file", "cached_version": 1, "clean_bytes": 100, "dirty_bytes": 0}
+    ]
+  },
+  "events": [
+    {"t": 100, "type": "failover", "node": "node-a", "new_node": "node-b"},
+    {"t": 300, "type": "flood", "entity": "lease", "count": 10, "client": "cp2", "target": "fp1", "prefix": "L-FLOOD"},
+    {"t": 400, "type": "flood", "entity": "durable_handle", "count": 8, "client": "cp2", "target": "fp1", "prefix": "DH-FLOOD"},
+    {"t": 500, "type": "flood", "entity": "break_request", "count": 6, "client": "cp2", "target": "fp1", "prefix": "BR-FLOOD"},
+    {"t": 600, "type": "flood", "entity": "reconnect_queue", "count": 6, "client": "cp2", "prefix": "RQ-FLOOD"},
+    {"t": 700, "type": "flood", "entity": "cache_state", "count": 10, "client": "cc", "target": "fp1", "prefix": "CACHE-FLOOD"},
+    {"t": 800, "type": "flood", "entity": "lock", "count": 6, "client": "cp2", "target": "fp1", "prefix": "LK-FLOOD"},
+    {"t": 900, "type": "flood", "entity": "oplock", "count": 4, "client": "cp2", "target": "fp1", "prefix": "OP-FLOOD"}
+  ]
+}
